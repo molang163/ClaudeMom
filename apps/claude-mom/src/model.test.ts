@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { SECRET_MASK, claudeState, compareVersions, configInputText, configValues, emptyProfile, extensionRuntimeNote, formatWindow, hostOf, localizedText, normalizeModels, parseConfigInput, profileProblem, setupSteps, templateLabel, type ClaudeStatus, type ExtensionConfigField, type ExtensionInfo } from "./model.ts";
+import {
+  claudeState, compareVersions, configInputText, configValues, desktopLaunchReady, emptyProfile,
+  extensionRuntimeNote, extensionsPage, formatWindow, hostOf,
+  LINUX_MODE_LABEL, localizedText, normalizeModels, parseConfigInput, platformForStatus,
+  profileProblem, SECRET_MASK, settingsVisibility, setupSteps, showStatusWarning, showVoiceSettings,
+  templateLabel, type ClaudeStatus, type ExtensionConfigField, type ExtensionInfo,
+} from "./model.ts";
 
 const status = (patch: Partial<ClaudeStatus> = {}): ClaudeStatus => ({
   supported: true, sourceApp: "", version: "1.0", claudeRunning: false, running: false, connected: false,
@@ -23,6 +29,14 @@ test("上游表单：要有效的 Base URL 和默认模型，不能写到 /v1/me
 
 test("模型列表去重，默认模型排第一", () => {
   assert.deepEqual(normalizeModels(["b", " a ", "b", ""], "a"), ["a", "b"]);
+});
+
+test("Responses 接口保留 /v1，Anthropic 仍使用根地址", () => {
+  const profile = { ...emptyProfile(), baseUrl: "https://responses.example/v1", model: "gpt-6-astra", apiFormat: "openai_responses" as const };
+  assert.equal(profileProblem(profile), null);
+  assert.match(profileProblem({ ...profile, baseUrl: "https://responses.example/v1/responses" }) ?? "", /不要带 \/responses/);
+  assert.match(profileProblem({ ...profile, apiFormat: "anthropic" }) ?? "", /不要带 \/v1/);
+  assert.equal(emptyProfile().apiFormat, "anthropic");
 });
 
 test("状态文案：已连接、运行中、外部打开、未启动", () => {
@@ -49,6 +63,11 @@ test("窗口显示", () => {
   assert.equal(formatWindow(1_000_000), "1M");
   assert.equal(formatWindow(1_100_000), "1.1M");
   assert.equal(formatWindow(400_000), "400k");
+});
+
+test("改 Claude 显示名只提交本次补丁", () => {
+  const app = readFileSync(new URL("./ClaudeMomApp.tsx", import.meta.url), "utf8");
+  assert.match(app, /invoke<CommandResult<ClaudeStatus>>\("claude_local_configure_patch", \{ patch \}\)/);
 });
 
 test("前端调用的命令都在后端注册了", () => {
@@ -107,6 +126,8 @@ test("extension config inputs round-trip through text and say what is wrong", ()
   assert.deepEqual(configValues(schema, { x: "abc", token: "" }), { error: "「分钟」要填数字" });
 });
 
+import { encodeQr, qrSvgData } from "./qr.ts";
+
 test("the extension row says how a codexpp package is doing in the Claude page", () => {
   const item = (extra: Partial<ExtensionInfo>): ExtensionInfo => ({
     id: "demo", name: "Demo", version: "1.0.0", author: "", description: "", builtin: false, enabled: true, error: null,
@@ -121,4 +142,91 @@ test("the extension row says how a codexpp package is doing in the Claude page",
   assert.deepEqual(extensionRuntimeNote(item({ runtime: runtime({ status: "failed", error: "SyntaxError: x\n    at y" }) })), { tone: "error", text: "加载失败：SyntaxError: x" });
   assert.deepEqual(extensionRuntimeNote(item({ runtime: runtime({ error: "page: boom" }) })), { tone: "error", text: "已加载，运行中出错：page: boom" });
   assert.match(extensionRuntimeNote(item({ runtime: runtime({ unsupported: ["registerComposerAction"] }) }))!.text, /registerComposerAction/);
+});
+
+test("QR encoder produces valid ISO 18004 matrices with finder/timing patterns and SVG paths", () => {
+  const url = "http://192.168.1.42:54321/#pair=abcDEF1234567890";
+  const qr = encodeQr(url);
+  assert.equal(qr.size, qr.version * 4 + 17);
+  assert.ok(qr.version >= 2 && qr.version <= 10);
+  // Top-left 7x7 finder outer border and 3x3 center
+  for (let i = 0; i < 7; i++) {
+    assert.equal(qr.modules[0][i], true);
+    assert.equal(qr.modules[6][i], true);
+    assert.equal(qr.modules[i][0], true);
+    assert.equal(qr.modules[i][6], true);
+  }
+  assert.equal(qr.modules[3][3], true);
+  // Dark module at (size - 8, 8)
+  assert.equal(qr.modules[qr.size - 8][8], true);
+  // Timing pattern alternates
+  assert.equal(qr.modules[6][8], true);
+  assert.equal(qr.modules[6][9], false);
+  const svg = qrSvgData(url, 2);
+  assert.equal(svg.viewBoxSize, qr.size + 4);
+  assert.ok(svg.path.startsWith("M2,2h1v1h-1z"));
+});
+
+const linuxCapabilities = { platform: "linux", supportsOneP: false, supportsExtensions: false, supportsLocalization: false, supportsDictation: false, canLaunchThreeP: true, profileBlocked: false };
+
+test("settingsVisibility gates full-mode, recorded-mode, localization, voice, desktop behavior and remote control sections", () => {
+  assert.deepEqual(
+    settingsVisibility(status({ capabilities: linuxCapabilities, config: { ...status().config, threePMode: false } })),
+    { fullMode: false, recordedMode: false, localization: false, voice: false, desktopBehavior: false, remoteControl: false },
+  );
+  assert.deepEqual(
+    settingsVisibility(status()),
+    { fullMode: true, recordedMode: true, localization: true, voice: true, desktopBehavior: true, remoteControl: true },
+  );
+  assert.deepEqual(
+    settingsVisibility(status({ config: { ...status().config, threePMode: true } })),
+    { fullMode: true, recordedMode: false, localization: true, voice: true, desktopBehavior: true, remoteControl: true },
+  );
+});
+
+test("Linux first run shows one upstream warning and preserves independent diagnostics", () => {
+  const linux = status({ capabilities: linuxCapabilities });
+  const steps = setupSteps(linux, null);
+  assert.equal(showStatusWarning({ ...linux, warning: "需要上游", warningIsUpstream: true }, steps), false);
+  assert.equal(showStatusWarning({ ...linux, warning: "无法读取 app.asar" }, steps), true);
+  assert.equal(showStatusWarning({ ...linux, warning: "需要上游", warningIsUpstream: true }, []), true);
+});
+
+test("Linux 本机版只显示 3p 能力，并识别待恢复的 Profile", () => {
+  const linux = status({
+    caTrusted: false,
+    capabilities: linuxCapabilities,
+  });
+  const upstream = { ...emptyProfile(), baseUrl: "https://api.example.com", model: "test" };
+  assert.equal(LINUX_MODE_LABEL, "Linux 本机版（3p 模式）");
+  assert.deepEqual(setupSteps(linux, { ...upstream, apiFormat: "openai_responses", baseUrl: "https://provider.example/v1" }), []);
+  assert.equal(showVoiceSettings(linux), false);
+  assert.equal(showVoiceSettings(status()), true);
+  assert.deepEqual(setupSteps(linux, upstream), []);
+  assert.equal(desktopLaunchReady(linux), true);
+  const blocked = { ...linux, localProcess: false, capabilities: { ...linux.capabilities!, profileBlocked: true } };
+  assert.equal(desktopLaunchReady(blocked), false);
+  assert.deepEqual(claudeState(blocked, null), { text: "Claude 配置暂不可用", tone: "warn" });
+  assert.equal(desktopLaunchReady({ ...linux, pendingProfileRestore: true }), false);
+  assert.equal(desktopLaunchReady({ ...linux, capabilities: { ...linux.capabilities!, canLaunchThreeP: false } }), false);
+  assert.equal(claudeState({ ...linux, pendingProfileRestore: true }, null).text, "需要停止并恢复 Claude 配置");
+  assert.deepEqual(
+    claudeState({ ...linux, pendingProfileRestore: true, running: true, localProcess: false }, null),
+    { text: "需要停止并恢复 Claude 配置", tone: "warn" },
+  );
+  assert.deepEqual(
+    claudeState({ ...linux, pendingProfileRestore: true, running: true, claudeRunning: true, localProcess: true }, null),
+    { text: "运行中", tone: "ok" },
+  );
+});
+
+test("Extensions resolves independently after an initial status failure", () => {
+  const failedStatus = null;
+  assert.equal(extensionsPage(platformForStatus(undefined, failedStatus)).kind, "loading");
+  for (const platform of ["macos", "windows"]) {
+    assert.equal(extensionsPage(platformForStatus(platform, failedStatus)).kind, "manager");
+  }
+  assert.deepEqual(extensionsPage(platformForStatus("linux", failedStatus)), {
+    kind: "notice", hint: "Linux 的 3p 模式使用 Claude 自带的界面，不加载 ClaudeMom 扩展。",
+  });
 });
