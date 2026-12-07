@@ -1,5 +1,28 @@
 # 更新日志
 
+## 0.1.16 - 2026-12-07
+
+- 全新界面设计：重构为四栏布局（上游 / 能力解锁 / 扩展 / 设置），将各项本地解锁能力集中为带状态摘要的卡片网格；优化 macOS 标题栏拖动与红绿灯排布，禁止界面正文误选，并将所有开关收窄为仅点击右侧开关按钮触发。
+- 解锁 6 项 Claude Desktop 18.x 实验能力（均默认关闭，按需在「能力解锁」中开启，重启 Claude 生效）：
+  - **录屏示教（Watch & Record）**：在对话 / Cowork 输入框菜单解锁「录制 Skill」，支持录屏、键鼠轨迹与麦克风口述示教（开启时自动连带启用电脑控制）。
+  - **内置浏览器与扩展**：解锁 Code 会话内嵌 Chromium 浏览器面板（「与 Claude 一起浏览」）、开发服务器预览与 Chrome 扩展安装能力。
+  - **并行子会话（Side Sessions）**：解锁「侧边对话」面板，可在主任务进行中随时旁开不污染主上下文的临时追问。
+  - **全局快捷写作 HUD（Quick Write）**：解锁任意 macOS 应用光标处的语音听写与 AI 改写悬浮卡片，启动登录模式时自动同步写入 `claude_desktop_config.json` 中的 `preferences.sableOtterEnabled`（需授予 Claude 辅助功能权限）。
+  - **移动模拟器控制**：解锁内置 iOS 模拟器（需完整 Xcode）与 Android 模拟器控制能力及 `claude-simulator://` 协议。
+  - **Artifact 独立 App（ArtifactApps）**：解锁将 Artifact / Frame 安装为独立 macOS 桌面应用的能力。
+
+## 0.1.15 - 2026-12-04
+
+- 手机遥控（实验）：设置页新增「手机遥控」开关，本地接管 Claude Remote Control / Dispatch 桥接，手机浏览器扫码即可发任务、实时看输出、切模型/权限模式并审批工具权限，支持桌面与微信风双样式及添加到主屏幕作为 PWA 使用。（#51）
+- 录制版本地 Skills：自动发现 `~/.claude/skills` 与 `skills-plugin` 里的本地用户技能，在「自定义 → Skills → 我的」展示并供新建 Cowork 会话挂载；支持通过「添加 Skill」上传自定义技能 ZIP（保留 `SKILL.md`、脚本、模板与可执行权限），以及简单创建、编辑、重命名、复制、删除与启停持久化。（#40）
+- 自动接管与开机自启：设置页新增「自动接管 Claude Desktop」开关（默认关闭），托盘常驻时直接双击桌面 Claude 图标会自动优雅转为本地服务启动；新增「开机自动启动」开关（macOS / Windows，登录静默驻留托盘）。（#50）
+- 修复 Claude Desktop 6.x 在 Code 页签发首条消息提示「无法验证您的登录」的问题：普通 API Key 转发时自动剔除内置 CLI 注入的 `oauth-*` beta 头，并对齐本地 `sessionKey` 格式。（#45）
+- 支持 OpenAI Responses 上游协议与 Codex 供应商一键导入：本机完成文本、图片、PDF、函数工具调用与流式回复转换。（#55）
+- 支持 Code 面板 Projects 与 Artifacts 本地闭环，兼容 Claude Desktop 6.x 新入口。（#52）
+- 修复首次安装或 Claude Desktop 更新后听写兼容资源提示「尚未准备完成」的问题：缓存缺失时自动拉取并校验对应版本资源。（#48、#50）
+- Windows：支持识别官网 exe（Squirrel，%LOCALAPPDATA%\AnthropicClaude）安装的 Claude Desktop，并补充检索 `Program Files\nodejs`、nvm-windows、Volta、fnm、scoop 等常见 Node.js 路径。（#46）
+- 扩展支持导入 Codex++ 拓展包（`codexpp.json`）及更多页面挂载点；录制版默认启用合并式主页（已手动关闭的旧配置不受影响）。
+
 ## 0.1.14 - 2026-11-22
 
 - 项目可以用了：Chat 里能新建项目（不再提示「目前无法正常使用」），设置项目指令，往项目知识里加文本、Word / Excel / PowerPoint 文档、PDF 和图片；在项目里开的对话，回复时会带上项目指令和全部知识。项目、知识和项目里的对话都保存在本机，重启后还在；可以重命名、加星标、归档、删除项目，把对话移进移出项目。知识不做检索，每次对话把全部内容发给模型，知识多了会占上下文，费用也会更高（已加缓存标记，上游支持提示词缓存时能省一部分）。PDF 和图片按原文件发给模型，要上游支持 PDF / 图片输入。Google Drive、GitHub 这类同步来源和多人共享不支持。
